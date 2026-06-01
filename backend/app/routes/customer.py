@@ -9,6 +9,8 @@ from app.dependencies import get_db
 
 from app.models.customer import Customer
 
+from app.models.order import Order
+
 from app.schemas.customer import CustomerCreate
 
 router = APIRouter(

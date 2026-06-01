@@ -16,7 +16,7 @@ router = APIRouter(
 )
 
 @router.post(
-        "/",
+        "",
         status_code=status.HTTP_201_CREATED
         )
 def create_product(
@@ -47,7 +47,7 @@ def create_product(
 
     return new_product
 
-@router.get("/")
+@router.get("")
 def get_products(
         db: Session = Depends(get_db)
 ):

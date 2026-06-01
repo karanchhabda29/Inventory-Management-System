@@ -9,6 +9,8 @@ from app.dependencies import get_db
 
 from app.models.customer import Customer
 
+from app.models.order import Order
+
 from app.schemas.customer import CustomerCreate
 
 router = APIRouter(
@@ -16,7 +18,7 @@ router = APIRouter(
     tags=["Customers"]
 )
 
-@router.post("/",
+@router.post("",
              status_code=status.HTTP_201_CREATED
              )
 def create_customer(
@@ -46,7 +48,7 @@ def create_customer(
 
     return new_customer
 
-@router.get("/")
+@router.get("")
 def get_customers(
         db: Session = Depends(get_db)
 ):

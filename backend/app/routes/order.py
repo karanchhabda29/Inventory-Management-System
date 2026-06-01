@@ -20,7 +20,7 @@ router = APIRouter(
 )
 
 @router.post(
-        "/",
+        "",
         status_code=status.HTTP_201_CREATED
         )
 def create_order(
@@ -95,7 +95,7 @@ def create_order(
         "total_amount": total_amount
     }
 
-@router.get("/")
+@router.get("")
 def get_orders(
         db: Session = Depends(get_db)
 ):

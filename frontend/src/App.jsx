@@ -1,10 +1,41 @@
 import { useEffect, useMemo, useState } from "react";
+import { useFieldArray, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { api } from "./api";
+import { useInventoryStore } from "./store";
+import { toast } from "react-toastify";
+import Dashboard from "./sections/Dashboard";
+import ProductsSection from "./sections/Products";
+import CustomersSection from "./sections/Customers";
+import OrdersSection from "./sections/Orders";
 
 const tabs = ["Dashboard", "Products", "Customers", "Orders"];
 
-const emptyProduct = { name: "", sku: "", price: "", quantity: "" };
-const emptyCustomer = { full_name: "", email: "", phone: "" };
+const productSchema = z.object({
+  name: z.string().min(1, "Name is required"),
+  sku: z.string().min(1, "SKU is required"),
+  price: z.coerce.number().positive("Price must be greater than 0"),
+  quantity: z.coerce.number().min(0, "Quantity must be 0 or more")
+});
+
+const customerSchema = z.object({
+  full_name: z.string().min(1, "Full name is required"),
+  email: z.string().email("Enter a valid email"),
+  phone: z.string().min(7, "Phone number looks too short")
+});
+
+const orderSchema = z.object({
+  customer_id: z.coerce.number().min(1, "Customer is required"),
+  items: z
+    .array(
+      z.object({
+        product_id: z.coerce.number().min(1, "Product is required"),
+        quantity: z.coerce.number().min(1, "Quantity must be at least 1")
+      })
+    )
+    .min(1, "Add at least one item")
+});
 
 function currency(value) {
   if (Number.isNaN(Number(value))) {
@@ -17,159 +48,142 @@ function currency(value) {
 }
 
 export default function App() {
+  const {
+    products,
+    customers,
+    orders,
+    isLoading,
+    error,
+    loadAll,
+    createProduct,
+    updateProduct,
+    deleteProduct,
+    createCustomer,
+    deleteCustomer,
+    createOrder,
+    deleteOrder
+  } = useInventoryStore();
+
   const [activeTab, setActiveTab] = useState("Dashboard");
-  const [products, setProducts] = useState([]);
-  const [customers, setCustomers] = useState([]);
-  const [orders, setOrders] = useState([]);
   const [orderDetails, setOrderDetails] = useState(null);
-  const [productForm, setProductForm] = useState(emptyProduct);
   const [editingProductId, setEditingProductId] = useState(null);
-  const [customerForm, setCustomerForm] = useState(emptyCustomer);
-  const [orderItems, setOrderItems] = useState([{ product_id: "", quantity: 1 }]);
-  const [orderCustomerId, setOrderCustomerId] = useState("");
-  const [notice, setNotice] = useState(null);
+  
 
   const lowStock = useMemo(
     () => products.filter((product) => product.quantity <= 5),
     [products]
   );
 
-  useEffect(() => {
-    Promise.all([api.getProducts(), api.getCustomers(), api.getOrders()])
-      .then(([productData, customerData, orderData]) => {
-        setProducts(productData);
-        setCustomers(customerData);
-        setOrders(orderData);
-      })
-      .catch((error) => {
-        setNotice({ type: "error", message: error.message });
-      });
-  }, []);
+  const productForm = useForm({
+    resolver: zodResolver(productSchema),
+    defaultValues: { name: "", sku: "", price: "", quantity: "" }
+  });
 
-  function refreshAll() {
-    return Promise.all([api.getProducts(), api.getCustomers(), api.getOrders()])
-      .then(([productData, customerData, orderData]) => {
-        setProducts(productData);
-        setCustomers(customerData);
-        setOrders(orderData);
-      });
-  }
+  const customerForm = useForm({
+    resolver: zodResolver(customerSchema),
+    defaultValues: { full_name: "", email: "", phone: "" }
+  });
+
+  const orderForm = useForm({
+    resolver: zodResolver(orderSchema),
+    defaultValues: {
+      customer_id: "",
+      items: [{ product_id: "", quantity: 1 }]
+    }
+  });
+
+  const orderItems = useFieldArray({
+    control: orderForm.control,
+    name: "items"
+  });
+
+  useEffect(() => {
+    loadAll().catch((loadError) => {
+      toast.error(loadError.message);
+    });
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (error) {
+      toast.error(error);
+    }
+  }, [error]);
 
   function showMessage(message, type = "success") {
-    setNotice({ type, message });
-    window.setTimeout(() => setNotice(null), 3500);
+    let text = message;
+    if (typeof message === "object") {
+      text = message?.message || message?.detail || JSON.stringify(message);
+    }
+    if (!text) text = String(message);
+    if (type === "error") toast.error(text);
+    else toast.success(text);
   }
 
-  async function handleProductSubmit(event) {
-    event.preventDefault();
+  async function handleProductSubmit(values) {
     try {
-      const payload = {
-        name: productForm.name.trim(),
-        sku: productForm.sku.trim(),
-        price: Number(productForm.price),
-        quantity: Number(productForm.quantity)
-      };
-
-      if (!payload.name || !payload.sku) {
-        showMessage("Name and SKU are required.", "error");
-        return;
-      }
-
       if (editingProductId) {
-        await api.updateProduct(editingProductId, payload);
+        await updateProduct(editingProductId, values);
         showMessage("Product updated.");
       } else {
-        await api.createProduct(payload);
+        await createProduct(values);
         showMessage("Product added.");
       }
-
-      setProductForm(emptyProduct);
+      productForm.reset();
       setEditingProductId(null);
-      await refreshAll();
-    } catch (error) {
-      showMessage(error.message, "error");
+    } catch (submitError) {
+      showMessage(submitError, "error");
     }
   }
 
-  async function handleCustomerSubmit(event) {
-    event.preventDefault();
+  async function handleCustomerSubmit(values) {
     try {
-      const payload = {
-        full_name: customerForm.full_name.trim(),
-        email: customerForm.email.trim(),
-        phone: customerForm.phone.trim()
-      };
-
-      if (!payload.full_name || !payload.email) {
-        showMessage("Name and email are required.", "error");
-        return;
-      }
-
-      await api.createCustomer(payload);
+      await createCustomer(values);
       showMessage("Customer added.");
-      setCustomerForm(emptyCustomer);
-      await refreshAll();
-    } catch (error) {
-      showMessage(error.message, "error");
+      customerForm.reset();
+    } catch (submitError) {
+      showMessage(submitError, "error");
     }
   }
 
-  async function handleDeleteProduct(id) {
+  async function handleOrderSubmit(values) {
     try {
-      await api.deleteProduct(id);
-      showMessage("Product deleted.");
-      await refreshAll();
-    } catch (error) {
-      showMessage(error.message, "error");
-    }
-  }
-
-  async function handleDeleteCustomer(id) {
-    try {
-      await api.deleteCustomer(id);
-      showMessage("Customer deleted.");
-      await refreshAll();
-    } catch (error) {
-      showMessage(error.message, "error");
-    }
-  }
-
-  async function handleOrderSubmit(event) {
-    event.preventDefault();
-    try {
-      const payload = {
-        customer_id: Number(orderCustomerId),
-        items: orderItems
-          .filter((item) => item.product_id)
-          .map((item) => ({
-            product_id: Number(item.product_id),
-            quantity: Number(item.quantity)
-          }))
-      };
-
-      if (!payload.customer_id || payload.items.length === 0) {
-        showMessage("Select a customer and at least one product.", "error");
-        return;
-      }
-
-      const result = await api.createOrder(payload);
+      const result = await createOrder(values);
       showMessage(`Order #${result.order_id} created.`);
-      setOrderItems([{ product_id: "", quantity: 1 }]);
-      setOrderCustomerId("");
-      await refreshAll();
-    } catch (error) {
-      showMessage(error.message, "error");
+      orderForm.reset({
+        customer_id: "",
+        items: [{ product_id: "", quantity: 1 }]
+      });
+      setOrderDetails(null);
+    } catch (submitError) {
+      showMessage(submitError, "error");
     }
   }
 
-  async function handleDeleteOrder(id) {
+  async function handleDeleteProduct(id, name, sku) {
     try {
-      await api.deleteOrder(id);
-      showMessage("Order deleted.");
+      await deleteProduct(id);
+      showMessage(`Deleted product ${name} (${sku}).`);
+    } catch (deleteError) {
+      showMessage(deleteError, "error");
+    }
+  }
+
+  async function handleDeleteCustomer(id, fullName) {
+    try {
+      await deleteCustomer(id);
+      showMessage(`Deleted customer ${fullName}.`);
+    } catch (deleteError) {
+      showMessage(deleteError, "error");
+    }
+  }
+
+  async function handleDeleteOrder(id, amount) {
+    try {
+      await deleteOrder(id);
+      showMessage(`Deleted order #${id} — ${currency(amount)}`);
       setOrderDetails(null);
-      await refreshAll();
-    } catch (error) {
-      showMessage(error.message, "error");
+    } catch (deleteError) {
+      showMessage(deleteError, "error");
     }
   }
 
@@ -177,40 +191,47 @@ export default function App() {
     try {
       const data = await api.getOrder(id);
       setOrderDetails(data);
-    } catch (error) {
-      showMessage(error.message, "error");
+    } catch (loadError) {
+      showMessage(loadError, "error");
     }
   }
 
   return (
-    <div className="container">
-      <section className="hero">
-        <span className="badge">Inventory + Orders</span>
-        <h1>Inventory and Order Management</h1>
-        <p>
-          Track products, customers, and orders in one place. Keep inventory
-          levels accurate and ship faster with real-time totals.
-        </p>
-        <div className="banner">
-          <div>
-            <strong>{orders.length}</strong> total orders
-          </div>
-          <div>
-            <strong>{products.length}</strong> products
-          </div>
-          <div>
-            <strong>{customers.length}</strong> customers
+    <div className="app">
+      <header className="hero">
+        <div className="hero-copy">
+          <span className="eyebrow">Inventory OS</span>
+          <h1>Run products, customers, and orders with clarity.</h1>
+          <p>
+            A focused control center for stock, orders, and customer data. Keep
+            inventory clean, prevent stockouts, and capture every sale.
+          </p>
+          <div className="status-row">
+            <span className={`status-pill ${isLoading ? "pulse" : ""}`}>
+              {isLoading ? "Syncing" : "Live"}
+            </span>
+            <span className="status-text">FastAPI + Postgres</span>
           </div>
         </div>
-      </section>
-
-      {notice ? (
-        <div className={`notice ${notice.type === "error" ? "error" : ""}`}>
-          {notice.message}
+        <div className="hero-panel">
+          <div className="stat-card">
+            <span>Total orders</span>
+            <strong>{orders.length}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Products</span>
+            <strong>{products.length}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Customers</span>
+            <strong>{customers.length}</strong>
+          </div>
         </div>
-      ) : null}
+      </header>
 
-      <nav className="nav">
+      {/* toasts handled by react-toastify */}
+
+      <nav className="tabs">
         {tabs.map((tab) => (
           <button
             key={tab}
@@ -224,399 +245,41 @@ export default function App() {
       </nav>
 
       {activeTab === "Dashboard" && (
-        <div className="grid cols-3">
-          <div className="card stat">
-            <span className="tag">Inventory</span>
-            <strong>{products.reduce((sum, p) => sum + p.quantity, 0)}</strong>
-            <span>Total units in stock</span>
-          </div>
-          <div className="card stat">
-            <span className="tag">Revenue</span>
-            <strong>
-              {currency(orders.reduce((sum, o) => sum + o.total_amount, 0))}
-            </strong>
-            <span>Total order value</span>
-          </div>
-          <div className="card stat">
-            <span className="tag">Low Stock</span>
-            <strong>{lowStock.length}</strong>
-            <span>Products with 5 or fewer</span>
-          </div>
-          <div className="card">
-            <h3>Low Stock Products</h3>
-            <div className="list">
-              {lowStock.length === 0 ? (
-                <div className="notice">All products are well stocked.</div>
-              ) : (
-                lowStock.map((product) => (
-                  <div className="list-item" key={product.id}>
-                    <div>
-                      <strong>{product.name}</strong>
-                      <div>
-                        <small>SKU {product.sku}</small>
-                      </div>
-                    </div>
-                    <span className="tag">{product.quantity} left</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-          <div className="card">
-            <h3>Recent Orders</h3>
-            <div className="list">
-              {orders.length === 0 ? (
-                <div className="notice">No orders yet.</div>
-              ) : (
-                orders.slice(0, 5).map((order) => (
-                  <div className="list-item" key={order.id}>
-                    <div>
-                      <strong>Order #{order.id}</strong>
-                      <div>
-                        <small>Customer ID {order.customer_id}</small>
-                      </div>
-                    </div>
-                    <span className="tag">{currency(order.total_amount)}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        <Dashboard products={products} customers={customers} orders={orders} lowStock={lowStock} />
       )}
 
       {activeTab === "Products" && (
-        <div className="grid cols-2">
-          <section className="card">
-            <h3>{editingProductId ? "Edit Product" : "Add Product"}</h3>
-            <form className="form" onSubmit={handleProductSubmit}>
-              <div>
-                <label>Product name</label>
-                <input
-                  value={productForm.name}
-                  onChange={(event) =>
-                    setProductForm({ ...productForm, name: event.target.value })
-                  }
-                  placeholder="Premium Coffee Beans"
-                />
-              </div>
-              <div>
-                <label>SKU / Code</label>
-                <input
-                  value={productForm.sku}
-                  onChange={(event) =>
-                    setProductForm({ ...productForm, sku: event.target.value })
-                  }
-                  placeholder="COF-100"
-                />
-              </div>
-              <div className="grid cols-2">
-                <div>
-                  <label>Price</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={productForm.price}
-                    onChange={(event) =>
-                      setProductForm({
-                        ...productForm,
-                        price: event.target.value
-                      })
-                    }
-                    placeholder="15.00"
-                  />
-                </div>
-                <div>
-                  <label>Quantity</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={productForm.quantity}
-                    onChange={(event) =>
-                      setProductForm({
-                        ...productForm,
-                        quantity: event.target.value
-                      })
-                    }
-                    placeholder="50"
-                  />
-                </div>
-              </div>
-              <div className="actions">
-                <button className="primary" type="submit">
-                  {editingProductId ? "Update" : "Add"}
-                </button>
-                {editingProductId ? (
-                  <button
-                    className="ghost"
-                    type="button"
-                    onClick={() => {
-                      setEditingProductId(null);
-                      setProductForm(emptyProduct);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                ) : null}
-              </div>
-            </form>
-          </section>
-          <section className="card">
-            <h3>Products</h3>
-            <div className="table">
-              <div className="table-header">
-                <span>Name</span>
-                <span>SKU</span>
-                <span>Price</span>
-                <span>Qty</span>
-                <span>Actions</span>
-              </div>
-              {products.map((product) => (
-                <div className="table-row" key={product.id}>
-                  <span>{product.name}</span>
-                  <span className="tag">{product.sku}</span>
-                  <span>{currency(product.price)}</span>
-                  <span>{product.quantity}</span>
-                  <span className="actions">
-                    <button
-                      className="ghost"
-                      type="button"
-                      onClick={() => {
-                        setEditingProductId(product.id);
-                        setProductForm({
-                          name: product.name,
-                          sku: product.sku,
-                          price: product.price,
-                          quantity: product.quantity
-                        });
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      className="danger"
-                      type="button"
-                      onClick={() => handleDeleteProduct(product.id)}
-                    >
-                      Delete
-                    </button>
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
+        <ProductsSection
+          productForm={productForm}
+          products={products}
+          editingProductId={editingProductId}
+          setEditingProductId={setEditingProductId}
+          handleProductSubmit={handleProductSubmit}
+          handleDeleteProduct={handleDeleteProduct}
+        />
       )}
 
       {activeTab === "Customers" && (
-        <div className="grid cols-2">
-          <section className="card">
-            <h3>Add Customer</h3>
-            <form className="form" onSubmit={handleCustomerSubmit}>
-              <div>
-                <label>Full name</label>
-                <input
-                  value={customerForm.full_name}
-                  onChange={(event) =>
-                    setCustomerForm({
-                      ...customerForm,
-                      full_name: event.target.value
-                    })
-                  }
-                  placeholder="Ari Patel"
-                />
-              </div>
-              <div>
-                <label>Email</label>
-                <input
-                  type="email"
-                  value={customerForm.email}
-                  onChange={(event) =>
-                    setCustomerForm({
-                      ...customerForm,
-                      email: event.target.value
-                    })
-                  }
-                  placeholder="ari@email.com"
-                />
-              </div>
-              <div>
-                <label>Phone</label>
-                <input
-                  value={customerForm.phone}
-                  onChange={(event) =>
-                    setCustomerForm({
-                      ...customerForm,
-                      phone: event.target.value
-                    })
-                  }
-                  placeholder="+1 555 991 234"
-                />
-              </div>
-              <button className="primary" type="submit">
-                Save customer
-              </button>
-            </form>
-          </section>
-          <section className="card">
-            <h3>Customers</h3>
-            <div className="list">
-              {customers.map((customer) => (
-                <div className="list-item" key={customer.id}>
-                  <div>
-                    <strong>{customer.full_name}</strong>
-                    <div>
-                      <small>{customer.email}</small>
-                    </div>
-                  </div>
-                  <div className="actions">
-                    <button
-                      className="danger"
-                      type="button"
-                      onClick={() => handleDeleteCustomer(customer.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
+        <CustomersSection
+          customerForm={customerForm}
+          customers={customers}
+          handleCustomerSubmit={handleCustomerSubmit}
+          handleDeleteCustomer={handleDeleteCustomer}
+        />
       )}
 
       {activeTab === "Orders" && (
-        <div className="grid cols-2">
-          <section className="card">
-            <h3>Create Order</h3>
-            <form className="form" onSubmit={handleOrderSubmit}>
-              <div>
-                <label>Customer</label>
-                <select
-                  value={orderCustomerId}
-                  onChange={(event) => setOrderCustomerId(event.target.value)}
-                >
-                  <option value="">Select customer</option>
-                  {customers.map((customer) => (
-                    <option key={customer.id} value={customer.id}>
-                      {customer.full_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {orderItems.map((item, index) => (
-                <div className="grid cols-2" key={`item-${index}`}>
-                  <div>
-                    <label>Product</label>
-                    <select
-                      value={item.product_id}
-                      onChange={(event) => {
-                        const next = [...orderItems];
-                        next[index].product_id = event.target.value;
-                        setOrderItems(next);
-                      }}
-                    >
-                      <option value="">Select product</option>
-                      {products.map((product) => (
-                        <option key={product.id} value={product.id}>
-                          {product.name} ({product.quantity} in stock)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label>Quantity</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={item.quantity}
-                      onChange={(event) => {
-                        const next = [...orderItems];
-                        next[index].quantity = event.target.value;
-                        setOrderItems(next);
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-              <div className="actions">
-                <button
-                  className="ghost"
-                  type="button"
-                  onClick={() =>
-                    setOrderItems([
-                      ...orderItems,
-                      { product_id: "", quantity: 1 }
-                    ])
-                  }
-                >
-                  Add item
-                </button>
-                <button className="primary" type="submit">
-                  Create order
-                </button>
-              </div>
-            </form>
-          </section>
-          <section className="card">
-            <h3>Orders</h3>
-            <div className="list">
-              {orders.length === 0 ? (
-                <div className="notice">No orders yet.</div>
-              ) : (
-                orders.map((order) => (
-                  <div className="list-item" key={order.id}>
-                    <div>
-                      <strong>Order #{order.id}</strong>
-                      <div>
-                        <small>Customer ID {order.customer_id}</small>
-                      </div>
-                      <div>
-                        <small>{currency(order.total_amount)}</small>
-                      </div>
-                    </div>
-                    <div className="actions">
-                      <button
-                        className="ghost"
-                        type="button"
-                        onClick={() => handleLoadOrder(order.id)}
-                      >
-                        View
-                      </button>
-                      <button
-                        className="danger"
-                        type="button"
-                        onClick={() => handleDeleteOrder(order.id)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {orderDetails ? (
-              <div className="card" style={{ marginTop: "16px" }}>
-                <h3>Order #{orderDetails.order.id} details</h3>
-                <div className="list">
-                  {orderDetails.items.map((item) => (
-                    <div className="list-item" key={item.id}>
-                      <div>
-                        <strong>Product ID {item.product_id}</strong>
-                        <div>
-                          <small>Qty {item.quantity}</small>
-                        </div>
-                      </div>
-                      <span className="tag">{currency(item.price)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </section>
-        </div>
+        <OrdersSection
+          orderForm={orderForm}
+          orderItems={orderItems}
+          products={products}
+          customers={customers}
+          orders={orders}
+          orderDetails={orderDetails}
+          handleOrderSubmit={handleOrderSubmit}
+          handleLoadOrder={handleLoadOrder}
+          handleDeleteOrder={handleDeleteOrder}
+        />
       )}
     </div>
   );

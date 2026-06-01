@@ -13,8 +13,16 @@ async function request(path, options = {}) {
     let message = "Request failed";
     try {
       const data = await res.json();
-      if (data?.detail) {
-        message = data.detail;
+      // common fields used by FastAPI and other APIs
+      if (data?.detail) message = data.detail;
+      else if (data?.message) message = data.message;
+      else if (data?.error) message = data.error;
+      else if (typeof data === "string") message = data;
+      // handle Pydantic validation detail arrays
+      else if (Array.isArray(data) && data.length > 0) {
+        const first = data[0];
+        if (first?.msg) message = first.msg;
+        else message = JSON.stringify(first);
       }
     } catch (error) {
       message = res.statusText || message;

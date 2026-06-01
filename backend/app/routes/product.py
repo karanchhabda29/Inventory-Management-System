@@ -9,6 +9,7 @@ from app.dependencies import get_db
 from app.models.product import Product
 from app.schemas.product import ProductCreate
 from app.schemas.product import ProductUpdate
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(
     prefix="/products",
@@ -126,9 +127,13 @@ def delete_product(
             detail="Product not found"
         )
 
-    db.delete(product)
-    db.commit()
-
-    return {
-        "message": "Product deleted successfully"
-    }
+    try:
+        db.delete(product)
+        db.commit()
+        return {"message": "Product deleted successfully"}
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete this product — it is associated with existing order items."
+        )

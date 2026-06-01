@@ -12,6 +12,8 @@ from app.models.product import Product
 from app.models.order import Order
 from app.models.order_item import OrderItem
 
+from sqlalchemy.exc import IntegrityError
+
 from app.schemas.order import OrderCreate
 
 router = APIRouter(
@@ -117,6 +119,14 @@ def get_order(
             detail="Order not found"
         )
 
+    # Prevent deleting orders that still have order items
+    existing_items = db.query(OrderItem).filter(OrderItem.order_id == order_id).first()
+    if existing_items:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete this order — it has related order items."
+        )
+
     items = db.query(OrderItem)\
         .filter(OrderItem.order_id == order_id)\
         .all()
@@ -142,10 +152,13 @@ def delete_order(
             detail="Order not found"
         )
 
-    db.delete(order)
-
-    db.commit()
-
-    return {
-        "message": "Order deleted"
-    }
+    try:
+        db.delete(order)
+        db.commit()
+        return {"message": "Order deleted"}
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete this order — it has related order items."
+        )

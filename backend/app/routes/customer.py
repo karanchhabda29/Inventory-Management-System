@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 from app.dependencies import get_db
 
 from app.models.customer import Customer
+from app.models.order import Order
+from sqlalchemy.exc import IntegrityError
 
 from app.models.order import Order
 
@@ -88,19 +90,22 @@ def delete_customer(
             detail="Customer not found"
         )
     
-    existing_orders = db.query(Order)\
-    .filter(Order.customer_id == customer_id)\
-    .first()
+    existing_orders = db.query(Order).filter(Order.customer_id == customer_id).first()
 
     if existing_orders:
         raise HTTPException(
             status_code=400,
-            detail="Customer has existing orders"
+            detail="Cannot delete this customer — they have existing orders."
         )
 
-    db.delete(customer)
-    db.commit()
-
-    return {
-        "message": "Customer deleted successfully"
-    }
+    try:
+        db.delete(customer)
+        db.commit()
+        return {"message": "Customer deleted successfully"}
+    except IntegrityError:
+        db.rollback()
+        # Provide a simple, human-readable message rather than raw DB text
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete this customer — they are referenced by other records."
+        )

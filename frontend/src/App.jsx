@@ -206,12 +206,7 @@ export default function App() {
             A focused control center for stock, orders, and customer data. Keep
             inventory clean, prevent stockouts, and capture every sale.
           </p>
-          <div className="status-row">
-            <span className={`status-pill ${isLoading ? "pulse" : ""}`}>
-              {isLoading ? "Syncing" : "Live"}
-            </span>
-            <span className="status-text">FastAPI + Postgres</span>
-          </div>
+
         </div>
         <div className="hero-panel">
           <div className="stat-card">
